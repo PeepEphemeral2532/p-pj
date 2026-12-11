@@ -3,11 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; img-src https: data: blob:; connect-src https: data: blob:; font-src https: data:; worker-src blob:; child-src blob:; media-src data: blob:; object-src 'none'; base-uri 'none'">
 <title>Drive the World — 3D OpenStreetMap driving game</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%9A%97%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" id="maplibreCss" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.5.0/dist/maplibre-gl.css"
+<link rel="stylesheet" id="maplibreCss" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.5.0/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous"
       onerror="this.onerror=null;this.href='https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css';" />
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" />
 <style>
   :root {
     --bg: #0f172a;
@@ -476,6 +477,18 @@
   body.ui-hidden #sidebar { display: none; }
   body.ui-hidden .controls-grid { display: none; }
   body.ui-hidden .pitch-row { display: none; }
+
+  /* --- reliability / accessibility additions --- */
+  .controls-grid button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #netBanner { display: block; position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 5000;
+    background: #7f1d1d; color: #fff; padding: 6px 14px; border-radius: 0 0 10px 10px; font-size: 0.85rem; font-weight: 600; max-width: 92vw; text-align: center; }
+  #netBanner[hidden] { display: none; }
+  #diagLog { width: 100%; font-family: monospace; font-size: 0.7rem; background: #0b1526; color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+  @media (forced-colors: active) {
+    button, input, select, textarea { border: 1px solid ButtonText; }
+    :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  }
 </style>
 </head>
 <body>
@@ -487,6 +500,7 @@
   <p>3D buildings and real terrain elevation from OpenStreetMap data, with Nominatim search and GraphHopper directions.</p>
 </header>
 
+<div id="netBanner" role="status" hidden>You are offline — map tiles, search, directions and street names will not load until you reconnect.</div>
 <main>
   <div id="sidebar" aria-label="Controls and information panel">
 
@@ -499,6 +513,11 @@
     <div class="row" style="margin-bottom:12px;">
       <button type="button" id="unitsMetricBtn" class="secondary active">Metric</button>
       <button type="button" id="unitsImperialBtn" class="secondary">Imperial</button>
+    </div>
+
+    <div class="row" style="margin-bottom:12px;align-items:center;">
+      <label><input type="checkbox" id="northUpToggle"> Fixed north-up camera (no rotation)</label>
+      <button type="button" id="pauseBtn" class="secondary" aria-pressed="false">⏸ Pause (P)</button>
     </div>
 
     <p id="standaloneNotice">
@@ -520,7 +539,7 @@
     <section class="panel" aria-labelledby="directionsHeading">
       <h2 id="directionsHeading">🧭 Directions</h2>
       <label for="ghKey">GraphHopper API key</label>
-      <input type="password" id="ghKey" autocomplete="off" placeholder="Paste your free GraphHopper API key">
+      <input type="password" id="ghKey" autocomplete="off" spellcheck="false" placeholder="Paste your free GraphHopper API key">
       <p style="font-size:0.75rem;color:var(--muted);margin-top:-4px;">
         Get a free key at
         <a href="https://www.graphhopper.com/dashboard/#/register" target="_blank" rel="noopener" style="color:var(--accent)">graphhopper.com</a>.
@@ -563,7 +582,10 @@
         <kbd>Space</kbd> stop,
         <kbd>M</kbd> pannable map,
         <kbd>N</kbd> turn list,
-        <kbd>F</kbd> autodrive.
+        <kbd>F</kbd> autodrive,
+        <kbd>P</kbd> pause,
+        <kbd>I</kbd> announce current street,
+        <kbd>G</kbd> fast-forward (walk/cycle autodrive).
         The camera rotates and tilts with you, like a chase view.
       </p>
 
@@ -613,6 +635,7 @@
       <div class="row" style="margin-bottom:8px;">
         <button type="button" id="copyCoordsBtn" class="secondary">Copy</button>
         <button type="button" id="getCoordsBtn" class="secondary">Get coordinates</button>
+        <button type="button" id="shareLinkBtn" class="secondary">Copy share link</button>
       </div>
       <input type="text" id="coordsInput" placeholder="lat, lng" autocomplete="off">
       <div class="row">
@@ -621,6 +644,12 @@
       </div>
       <p id="coordsSavedNote" style="font-size:0.75rem;color:var(--ok);min-height:1.1em;margin:4px 0 0 0;"></p>
     </section>
+
+    <details id="diagDetails">
+      <summary>Diagnostics (copy this into bug reports)</summary>
+      <textarea id="diagLog" readonly rows="6" aria-label="Diagnostic log"></textarea>
+      <div class="row"><button type="button" id="diagCopyBtn" class="secondary">Copy log</button><button type="button" id="diagClearBtn" class="secondary">Clear</button></div>
+    </details>
 
     <details>
       <summary>About this app / data sources</summary>
@@ -657,7 +686,7 @@
       <div id="miniMap"></div>
     </div>
     <div id="miniMapCompass" aria-hidden="true">N</div>
-    <div id="streetLabel" aria-live="polite"></div>
+    <div id="streetLabel" aria-live="off"></div>
 
     <div class="aerialControl" id="aerialControlMain">
       <label><input type="checkbox" id="aerialToggleMain"> Aerial Imagery</label>
@@ -719,16 +748,82 @@
   </div>
 </main>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
 
 <script>
 function initApp() {
   "use strict";
 
   /* ---------------------------------------------------------
+     SAFE HELPERS: storage that never throws, diagnostics log,
+     fetch with timeout, URL-hash share links
+  --------------------------------------------------------- */
+  var store = (function () {
+    var mem = {}, ok = false;
+    try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); ok = true; } catch (e) { ok = false; }
+    return {
+      get: function (k) {
+        try { if (ok) return localStorage.getItem(k); } catch (e) { /* fall through to memory */ }
+        return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null;
+      },
+      set: function (k, v) {
+        try { if (ok) { localStorage.setItem(k, String(v)); return; } } catch (e) { /* fall through to memory */ }
+        mem[k] = String(v);
+      }
+    };
+  })();
+
+  var diagLines = [];
+  function diag(msg) {
+    diagLines.push(new Date().toISOString().slice(11, 19) + ' ' + msg);
+    if (diagLines.length > 200) diagLines.shift();
+    var el = document.getElementById('diagLog');
+    if (el) { el.value = diagLines.join('\n'); el.scrollTop = el.scrollHeight; }
+  }
+  diag('UA: ' + navigator.userAgent);
+  window.addEventListener('error', function (e) { diag('JS error: ' + (e.message || 'unknown') + (e.lineno ? ' @' + e.lineno : '')); });
+  window.addEventListener('unhandledrejection', function (e) { diag('Unhandled promise rejection: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
+
+  function fetchT(url, opts, ms) {
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, ms || 15000);
+    var o = {};
+    Object.keys(opts || {}).forEach(function (k) { o[k] = opts[k]; });
+    if (ctrl) o.signal = ctrl.signal;
+    return fetch(url, o).then(function (r) { clearTimeout(timer); return r; }, function (e) {
+      clearTimeout(timer);
+      if (e && e.name === 'AbortError') throw new Error('The request timed out — the server is slow or unreachable.');
+      if (e && e.name === 'TypeError') throw new Error('Network error — check your internet connection.');
+      throw e;
+    });
+  }
+
+  function parseShareHash() {
+    var m = (location.hash || '').replace(/^#/, '').match(/^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,(driving|cycling|walking))?$/);
+    if (!m) return null;
+    var lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return null;
+    return { lat: lat, lng: lng, mode: m[3] || null };
+  }
+
+  var northUp = false, paused = false;
+
+  /* ---------------------------------------------------------
      MAP SETUP (MapLibre GL, 3D buildings + terrain)
   --------------------------------------------------------- */
-  var startLng = -114.0719, startLat = 51.0447; // Calgary
+  var startLng = -114.0719, startLat = 51.0447; // Calgary (default)
+  var startModeFromUrl = null;
+  (function restoreStart() {
+    var h = parseShareHash();
+    if (h) { startLat = h.lat; startLng = h.lng; startModeFromUrl = h.mode; return; }
+    var raw = store.get('last_pos');
+    if (raw) {
+      try {
+        var p = JSON.parse(raw);
+        if (p && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180) { startLat = p.lat; startLng = p.lng; }
+      } catch (e) { /* ignore corrupt saved position */ }
+    }
+  })();
 
   var map = new maplibregl.Map({
     container: 'map',
@@ -744,6 +839,7 @@ function initApp() {
   var mapReady = false;
   var errorEl = document.getElementById('errorLog');
   function showError(msg) {
+    diag('ERROR: ' + msg);
     errorEl.textContent = msg;
     setTimeout(function () { if (errorEl.textContent === msg) errorEl.textContent = ''; }, 7000);
   }
@@ -894,7 +990,9 @@ function initApp() {
 
   function maybeUpdateStreetLabel() {
     var now = Date.now();
-    if (now - lastReverseGeocodeTime < 5000) return;
+    var kmhNow = Math.abs(car.speed) * 3.6;
+    var minGapMs = kmhNow > 150 ? 30000 : (kmhNow > 60 ? 15000 : 5000); // be gentle with Nominatim at high speed
+    if (document.hidden || (now - lastReverseGeocodeTime) < minGapMs) return;
     if (lastReverseGeocodeLat !== null) {
       var dLat = car.lat - lastReverseGeocodeLat, dLng = car.lng - lastReverseGeocodeLng;
       var roughMeters = Math.sqrt(dLat * dLat + dLng * dLng) * 111000;
@@ -905,7 +1003,7 @@ function initApp() {
     lastReverseGeocodeLng = car.lng;
 
     var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&addressdetails=1&lat=' + car.lat + '&lon=' + car.lng;
-    fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (r) {
+    fetchT(url, { headers: { 'Accept': 'application/json' } }, 12000).then(function (r) {
       if (!r.ok) throw new Error('reverse geocode failed');
       return r.json();
     }).then(function (data) {
@@ -1329,7 +1427,7 @@ function initApp() {
     addItem('Show address', function () {
       var popup = L.popup().setLatLng(latlng).setContent('Looking up address…').openOn(bigMap);
       var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat=' + latlng.lat + '&lon=' + latlng.lng;
-      fetch(url, { headers: { 'Accept': 'application/json' } })
+      fetchT(url, { headers: { 'Accept': 'application/json' } }, 12000)
         .then(function (r) { if (!r.ok) throw new Error('lookup failed (' + r.status + ')'); return r.json(); })
         .then(function (d) {
           var safe = document.createElement('div');
@@ -1710,6 +1808,7 @@ function initApp() {
     });
   }
 
+  var wanderFailCount = 0;
   function fetchWanderRoadsNearby(callback) {
     var now = Date.now();
     if (wanderFetchInFlight) {
@@ -1721,16 +1820,17 @@ function initApp() {
     }
     if ((now - lastWanderFetchTime) < 8000) { if (callback) callback(); return; }
 
-    var b = map.getBounds(); // MapLibre bounds — no .pad() method, so expand manually
-    var latPad = (b.getNorth() - b.getSouth()) * 0.3;
-    var lngPad = (b.getEast() - b.getWest()) * 0.3;
-    var bbox = (b.getSouth() - latPad) + ',' + (b.getWest() - lngPad) + ',' + (b.getNorth() + latPad) + ',' + (b.getEast() + lngPad);
+    // Fixed-size box around the car (about 2 km each way) so a zoomed-out view can never ask Overpass for a huge area
+    var halfLat = 0.02;
+    var halfLng = halfLat / Math.max(0.2, Math.cos(car.lat * Math.PI / 180));
+    var bbox = (car.lat - halfLat) + ',' + (car.lng - halfLng) + ',' + (car.lat + halfLat) + ',' + (car.lng + halfLng);
     var query = '[out:json][timeout:20];way["highway"~"^(' + wanderHighwayTypes() + ')$"](' + bbox + ');out geom;';
     wanderFetchInFlight = true;
     lastWanderFetchTime = now;
-    fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(query) })
-      .then(function (r) { if (!r.ok) throw new Error('Overpass request failed (' + r.status + ')'); return r.json(); })
+    fetchT('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(query) }, 28000)
+      .then(function (r) { if (!r.ok) { var oe = new Error('Overpass request failed (' + r.status + ')'); oe.status = r.status; throw oe; } return r.json(); })
       .then(function (data) {
+        wanderFailCount = 0;
         (data.elements || []).forEach(function (way) {
           if (!way.geometry || way.geometry.length < 2) return;
           wanderWays[way.id] = {
@@ -1740,7 +1840,17 @@ function initApp() {
         });
         pruneWanderWays();
       })
-      .catch(function (err) { console.warn('Wander road fetch failed:', err.message); })
+      .catch(function (err) {
+        console.warn('Wander road fetch failed:', err.message);
+        diag('Overpass: ' + err.message);
+        wanderFailCount++;
+        if (err.status === 429 || err.status === 504) lastWanderFetchTime = Date.now() + 30000; // back off
+        if (wanderFailCount >= 3 && autodriveOn && autodriveMode === 'wander') {
+          showError('Road data keeps failing to load (server busy or offline), so wander autodrive was turned off.');
+          wanderFailCount = 0;
+          toggleAutodrive(false);
+        }
+      })
       .finally(function () {
         wanderFetchInFlight = false;
         var toRun = [callback].concat(pendingWanderCallbacks);
@@ -1778,7 +1888,7 @@ function initApp() {
       wanderStarting = false;
       var near = findNearestWanderPoint(car.lat, car.lng);
       if (!near) {
-        showError('No nearby road data found for wandering. Try again, or move closer to a mapped road first.');
+        showError(wanderFailCount > 0 ? 'Could not load road data (server busy or offline). Try again in a moment.' : 'No nearby road data found for wandering. Try again, or move closer to a mapped road first.');
         toggleAutodrive(false);
         return;
       }
@@ -1882,14 +1992,18 @@ function initApp() {
   --------------------------------------------------------- */
   var input = { up: false, down: false, left: false, right: false };
 
-  function setKey(key, val) {
-    var map2 = { ArrowUp: 'up', w: 'up', W: 'up',
-                 ArrowDown: 'down', s: 'down', S: 'down',
-                 ArrowLeft: 'left', a: 'left', A: 'left',
-                 ArrowRight: 'right', d: 'right', D: 'right' };
-    if (map2[key]) { input[map2[key]] = val; return true; }
+  // Movement uses physical key positions (e.code) so WASD works on AZERTY, Dvorak etc.
+  function setKey(code, val) {
+    var map2 = { ArrowUp: 'up', KeyW: 'up',
+                 ArrowDown: 'down', KeyS: 'down',
+                 ArrowLeft: 'left', KeyA: 'left',
+                 ArrowRight: 'right', KeyD: 'right' };
+    if (map2[code]) { input[map2[code]] = val; return true; }
     return false;
   }
+  function releaseAllKeys() { input.up = input.down = input.left = input.right = false; }
+  window.addEventListener('blur', releaseAllKeys);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) releaseAllKeys(); });
   var TEXT_INPUT_TYPES = ['text', 'password', 'search', 'email', 'number', 'tel', 'url'];
   function isTypingTarget(el) {
     if (!el) return false;
@@ -1917,21 +2031,27 @@ function initApp() {
 
   window.addEventListener('keydown', function (e) {
     if (isTypingTarget(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // never hijack browser shortcuts like Ctrl+F or Ctrl+K
     if (e.code === 'Space') { car.speed = 0; if (autodriveOn) toggleAutodrive(false); e.preventDefault(); announceDrive('Stopped.'); return; }
-    if (e.key === 'm' || e.key === 'M') { e.preventDefault(); toggleBigMap(); return; }
-    if (e.key === 'n' || e.key === 'N') { e.preventDefault(); toggleDirectionsPanel(); return; }
-    if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleAutodrive(); return; }
-    if (e.key === 'k' || e.key === 'K') { e.preventDefault(); toggleFullscreen(); return; }
-    if (e.key === 'h' || e.key === 'H') { e.preventDefault(); toggleHideUi(); return; }
-    if (e.key === 'g' || e.key === 'G') { e.preventDefault(); toggleFastForward(); return; }
-    if (setKey(e.key, true)) {
+    var k = (e.key || '').toLowerCase();
+    var shortcuts = {
+      m: function () { toggleBigMap(); },
+      n: function () { toggleDirectionsPanel(); },
+      f: function () { toggleAutodrive(); },
+      k: function () { toggleFullscreen(); },
+      h: function () { toggleHideUi(); },
+      g: function () { toggleFastForward(); },
+      p: function () { togglePause(); },
+      i: function () { announceStreet(); }
+    };
+    if (shortcuts[k]) { e.preventDefault(); if (!e.repeat) shortcuts[k](); return; }
+    if (setKey(e.code, true)) {
       if (autodriveOn) toggleAutodrive(false); // manual steering/throttle hands control back from autopilot
       e.preventDefault();
     }
   });
   window.addEventListener('keyup', function (e) {
-    if (isTypingTarget(e.target)) return;
-    if (setKey(e.key, false)) e.preventDefault();
+    if (setKey(e.code, false) && !isTypingTarget(e.target)) e.preventDefault(); // always release, even if focus moved into a text box
   });
 
   function wireHoldButton(id, onDown, onUp) {
@@ -1966,7 +2086,9 @@ function initApp() {
     var dt = Math.min((now - lastTick) / 1000, 0.25);
     lastTick = now;
 
-    if (autodriveOn && autodriveMode === 'route' && activeRoute) {
+    if (paused) {
+      // frozen: no movement, no road fetching; the camera and HUD keep rendering
+    } else if (autodriveOn && autodriveMode === 'route' && activeRoute) {
       runAutodrive(dt);
     } else if (autodriveOn && autodriveMode === 'wander') {
       runWanderDrive(dt);
@@ -1999,8 +2121,13 @@ function initApp() {
     if (mapReady) {
       // A constant zoom, not tied to speed — the earlier speed-based formula caused jarring
       // zoom swings (zoomed way out at cruising speed, then zoomed back in tight near a stop).
-      map.jumpTo({ center: [car.lng, car.lat], bearing: car.heading, pitch: currentPitch, zoom: DRIVE_ZOOM_BASE,
+      map.jumpTo({ center: [car.lng, car.lat], bearing: northUp ? 0 : car.heading, pitch: currentPitch, zoom: DRIVE_ZOOM_BASE,
                    padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+      if (northUp) {
+        carEl.style.transform = currentMode === 'driving'
+          ? 'translate(-50%, -50%) rotate(' + (car.heading - 90) + 'deg)'
+          : 'translate(-50%, -50%)';
+      }
     }
 
     // Minimap: stays north-up always; only the heading arrow rotates. Throttled recenter for perf.
@@ -2066,19 +2193,24 @@ function initApp() {
 
   function nominatimSearch(query) {
     var url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=0&limit=6&q=' + encodeURIComponent(query);
-    return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (r) {
+    return fetchT(url, { headers: { 'Accept': 'application/json' } }, 12000).then(function (r) {
+      if (r.status === 429) throw new Error('Too many searches — wait a few seconds and try again.');
       if (!r.ok) throw new Error('Search request failed (' + r.status + ')');
       return r.json();
     });
   }
 
+  var searchSeq = 0;
   searchForm.addEventListener('submit', function (e) {
     e.preventDefault();
     var q = searchInput.value.trim();
     if (!q) return;
+    var mySeq = ++searchSeq;
     searchResults.innerHTML = '<li>Searching…</li>';
     nominatimSearch(q).then(function (results) {
+      if (mySeq !== searchSeq) return; // a newer search replaced this one
       searchResults.innerHTML = '';
+      announceDrive(results.length + ' search result' + (results.length === 1 ? '' : 's') + ' found.');
       if (!results.length) { searchResults.innerHTML = '<li>No results found.</li>'; return; }
       results.forEach(function (place) {
         var li = document.createElement('li');
@@ -2095,6 +2227,7 @@ function initApp() {
         searchResults.appendChild(li);
       });
     }).catch(function (err) {
+      if (mySeq !== searchSeq) return;
       searchResults.innerHTML = '';
       showError('Search error: ' + err.message);
     });
@@ -2104,10 +2237,9 @@ function initApp() {
      DIRECTIONS (GraphHopper)
   --------------------------------------------------------- */
   var ghKeyInput = document.getElementById('ghKey');
-  var storedGhKey = (localStorage.getItem('gh_api_key') || '').trim();
-  ghKeyInput.value = storedGhKey || '573b855b-3b94-444a-bacd-04c9564c9fb4';
+  ghKeyInput.value = (store.get('gh_api_key') || '').trim(); // no built-in key: every visitor uses their own free key
   ghKeyInput.addEventListener('change', function () {
-    localStorage.setItem('gh_api_key', ghKeyInput.value.trim());
+    store.set('gh_api_key', ghKeyInput.value.trim());
   });
 
   document.getElementById('useCarBtn').addEventListener('click', function () {
@@ -2119,7 +2251,7 @@ function initApp() {
   --------------------------------------------------------- */
   var coordsInput = document.getElementById('coordsInput');
   var coordsSavedNote = document.getElementById('coordsSavedNote');
-  var savedCoords = localStorage.getItem('saved_car_coords');
+  var savedCoords = store.get('saved_car_coords');
   if (savedCoords) coordsInput.value = savedCoords;
 
   document.getElementById('copyCoordsBtn').addEventListener('click', function () {
@@ -2137,7 +2269,7 @@ function initApp() {
   document.getElementById('getCoordsBtn').addEventListener('click', function () {
     var text = car.lat.toFixed(6) + ', ' + car.lng.toFixed(6);
     coordsInput.value = text;
-    localStorage.setItem('saved_car_coords', text);
+    store.set('saved_car_coords', text);
     coordsSavedNote.textContent = 'Saved: ' + text;
     setTimeout(function () { coordsSavedNote.textContent = ''; }, 4000);
   });
@@ -2186,14 +2318,19 @@ function initApp() {
     }).catch(function (err) { showError(err.message); });
   });
 
+  var geoCache = {};
   function geocodeOne(text) {
     var coordMatch = text.trim().match(/^(-?\d+(\.\d+)?),\s*(-?\d+(\.\d+)?)$/);
     if (coordMatch) {
       return Promise.resolve({ lat: parseFloat(coordMatch[1]), lon: parseFloat(coordMatch[3]), display_name: text });
     }
+    var cacheKey = text.trim().toLowerCase();
+    if (geoCache[cacheKey]) return Promise.resolve(geoCache[cacheKey]);
     return nominatimSearch(text).then(function (results) {
       if (!results.length) throw new Error('Could not find location: ' + text);
-      return { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon), display_name: results[0].display_name };
+      var g = { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon), display_name: results[0].display_name };
+      geoCache[cacheKey] = g;
+      return g;
     });
   }
 
@@ -2202,11 +2339,13 @@ function initApp() {
   var routeSteps = document.getElementById('routeSteps');
 
   // Calculates a route for the CURRENT travel mode. Used by the form and by mode changes.
+  var routeSeq = 0;
   function requestRoute(fromText, toText) {
     var key = ghKeyInput.value.trim();
     if (!key) { showError('Please enter a GraphHopper API key first (see link above).'); return; }
     if (!toText) { showError('Please enter a destination.'); return; }
 
+    var myRouteSeq = ++routeSeq;
     routeSummary.textContent = 'Looking up locations…';
     routeSteps.innerHTML = '';
 
@@ -2216,15 +2355,19 @@ function initApp() {
       var url = 'https://graphhopper.com/api/1/route?point=' + from.lat + ',' + from.lon +
                  '&point=' + to.lat + ',' + to.lon +
                  '&vehicle=' + MODES[currentMode].profile + '&locale=en&points_encoded=false&instructions=true&key=' + encodeURIComponent(key);
-      return fetch(url).then(function (r) {
+      return fetchT(url, {}, 20000).then(function (r) {
         if (!r.ok) {
           return r.json().catch(function () { return {}; }).then(function (body) {
-            throw new Error(body.message || ('Routing request failed (' + r.status + ')'));
+            var msg = body.message || ('Routing request failed (' + r.status + ')');
+            if (r.status === 401 || r.status === 403) msg = 'GraphHopper rejected the API key (' + r.status + '). Check the key in the Directions panel.';
+            else if (r.status === 429) msg = 'GraphHopper rate limit or daily quota reached. Wait a while, or use your own free key.';
+            throw new Error(msg);
           });
         }
         return r.json();
       });
     }).then(function (data) {
+      if (myRouteSeq !== routeSeq) return; // a newer route request replaced this one
       if (!data.paths || !data.paths.length) throw new Error('No route found.');
       var path = data.paths[0];
 
@@ -2291,6 +2434,7 @@ function initApp() {
       renderDirectionsPanel();
       announceDrive('Route ready: ' + formatDistanceLong(activeRoute.totalDistanceRawM) + '.');
     }).catch(function (err) {
+      if (myRouteSeq !== routeSeq) return;
       routeSummary.textContent = '';
       showError(err.message);
     });
@@ -2302,12 +2446,144 @@ function initApp() {
     var toText = document.getElementById('toInput').value.trim();
     requestRoute(fromText, toText);
   });
+
+  /* ---------------------------------------------------------
+     ENHANCEMENTS: pause, north-up camera, saved settings,
+     share links, diagnostics, offline banner, device quirks
+  --------------------------------------------------------- */
+  var pauseBtn = document.getElementById('pauseBtn');
+  function togglePause() {
+    paused = !paused;
+    pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    pauseBtn.textContent = paused ? '▶ Resume (P)' : '⏸ Pause (P)';
+    if (paused) releaseAllKeys();
+    announceDrive(paused ? 'Paused.' : 'Resumed.');
+  }
+  pauseBtn.addEventListener('click', togglePause);
+
+  function announceStreet() {
+    var has = streetLabelEl.style.display !== 'none' && streetLabelEl.textContent;
+    announceDrive(has ? 'Current street: ' + streetLabelEl.textContent : 'Street name not available here.');
+  }
+
+  var northUpToggle = document.getElementById('northUpToggle');
+  var savedNorth = store.get('opt_northup');
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  northUp = savedNorth === null ? reduceMotion : savedNorth === '1';
+  northUpToggle.checked = northUp;
+  northUpToggle.addEventListener('change', function () {
+    northUp = northUpToggle.checked;
+    store.set('opt_northup', northUp ? '1' : '0');
+    if (!northUp) carEl.style.transform = ''; // back to the stylesheet's fixed, camera-rotated icon
+  });
+
+  // Saved settings: units, travel mode, voice, aerial
+  if (store.get('opt_units') === 'imperial') setUnits('imperial');
+  document.getElementById('unitsMetricBtn').addEventListener('click', function () { store.set('opt_units', 'metric'); });
+  document.getElementById('unitsImperialBtn').addEventListener('click', function () { store.set('opt_units', 'imperial'); });
+
+  var wantedMode = startModeFromUrl || store.get('opt_mode');
+  if (wantedMode && MODES[wantedMode] && wantedMode !== currentMode) setMode(wantedMode);
+  ['driving', 'cycling', 'walking'].forEach(function (m) {
+    var id = 'mode' + m.charAt(0).toUpperCase() + m.slice(1) + 'Btn';
+    document.getElementById(id).addEventListener('click', function () { store.set('opt_mode', m); });
+  });
+
+  if (store.get('opt_muted') === '1') muteBtn.click();
+  muteBtn.addEventListener('click', function () { store.set('opt_muted', voiceMuted ? '1' : '0'); });
+
+  var aerialMainBox = document.getElementById('aerialToggleMain');
+  var aerialOpMainBox = document.getElementById('aerialOpacityMain');
+  function applySavedAerial() {
+    aerialMainBox.checked = store.get('opt_aerial') === '1';
+    aerialOpMainBox.checked = store.get('opt_aerial25') === '1';
+    updateAerialModeMain();
+  }
+  if (store.get('opt_aerial') === '1' || store.get('opt_aerial25') === '1') {
+    if (mapReady) applySavedAerial(); else map.once('load', applySavedAerial);
+  }
+  aerialMainBox.addEventListener('change', function () { store.set('opt_aerial', aerialMainBox.checked ? '1' : '0'); });
+  aerialOpMainBox.addEventListener('change', function () { store.set('opt_aerial25', aerialOpMainBox.checked ? '1' : '0'); });
+
+  // Remember last position and keep the address-bar link current (shareable)
+  var lastSavedLat = null, lastSavedLng = null;
+  function persistPosition() {
+    if (lastSavedLat === car.lat && lastSavedLng === car.lng) return;
+    lastSavedLat = car.lat; lastSavedLng = car.lng;
+    store.set('last_pos', JSON.stringify({ lat: car.lat, lng: car.lng }));
+    try { history.replaceState(null, '', '#' + car.lat.toFixed(5) + ',' + car.lng.toFixed(5) + ',' + currentMode); } catch (e) { /* not allowed on some file:// pages */ }
+  }
+  setInterval(persistPosition, 2000);
+  window.addEventListener('pagehide', persistPosition);
+  window.addEventListener('hashchange', function () {
+    var h = parseShareHash();
+    if (!h) return;
+    if (distanceMeters(car.lat, car.lng, h.lat, h.lng) > 50) { teleportCarTo(h.lat, h.lng); announceDrive('Teleported to the shared location.'); }
+    if (h.mode && MODES[h.mode] && h.mode !== currentMode) setMode(h.mode);
+  });
+  document.getElementById('shareLinkBtn').addEventListener('click', function () {
+    var link = location.href.split('#')[0] + '#' + car.lat.toFixed(5) + ',' + car.lng.toFixed(5) + ',' + currentMode;
+    function done(msg) { coordsSavedNote.textContent = msg; setTimeout(function () { coordsSavedNote.textContent = ''; }, 5000); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(function () { done('Share link copied.'); }, function () { coordsInput.value = link; done('Copy blocked — link placed in the box above.'); });
+    } else { coordsInput.value = link; done('Link placed in the box above — copy it from there.'); }
+  });
+
+  // Diagnostics panel
+  document.getElementById('diagCopyBtn').addEventListener('click', function () {
+    var el = document.getElementById('diagLog');
+    el.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(el.value).catch(function () {});
+  });
+  document.getElementById('diagClearBtn').addEventListener('click', function () { diagLines = []; diag('Log cleared.'); });
+  var lastMapErr = '';
+  map.on('error', function (e) {
+    var m = e && e.error && e.error.message ? e.error.message : 'map error';
+    if (m !== lastMapErr) { lastMapErr = m; diag('Map: ' + m); }
+  });
+
+  // GPU / WebGL context loss
+  map.getCanvas().addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    showError('The graphics context was lost (low memory or GPU reset). Reload the page if the map stays blank.');
+  });
+
+  // Offline banner
+  var netBanner = document.getElementById('netBanner');
+  function updateNet() {
+    var off = navigator.onLine === false;
+    netBanner.hidden = !off;
+    diag(off ? 'Went offline.' : 'Online.');
+  }
+  window.addEventListener('offline', updateNet);
+  window.addEventListener('online', updateNet);
+  if (navigator.onLine === false) updateNet();
+
+  // Phones/tablets: hide Fullscreen where unsupported (iPhone Safari); unlock speech on first touch/key (iOS)
+  if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) {
+    document.getElementById('fullscreenBtn').style.display = 'none';
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.getVoices(); } catch (e) { /* ignore */ }
+    var unlockSpeech = function () {
+      try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; window.speechSynthesis.speak(u); } catch (e) { /* ignore */ }
+      window.removeEventListener('pointerdown', unlockSpeech, true);
+      window.removeEventListener('keydown', unlockSpeech, true);
+    };
+    window.addEventListener('pointerdown', unlockSpeech, true);
+    window.addEventListener('keydown', unlockSpeech, true);
+  }
+  // Long-press on the on-screen drive buttons must not open the context menu
+  Array.prototype.forEach.call(document.querySelectorAll('.controls-grid button'), function (b) {
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  });
 }
 
-function loadScript(src, onload, onerror) {
+function loadScript(src, onload, onerror, integrity) {
   var s = document.createElement('script');
   s.src = src;
   s.crossOrigin = 'anonymous';
+  if (integrity) s.integrity = integrity;
   s.onload = onload;
   s.onerror = onerror;
   document.head.appendChild(s);
@@ -2331,6 +2607,19 @@ function startApp() {
       'or try disabling ad blockers/VPN for this page.');
     return;
   }
+  if (typeof L === 'undefined') {
+    showFatalError('Could not load the Leaflet library (used by the minimap and big map). Check your connection or disable ad blockers for this page.');
+    return;
+  }
+  var glOk = false;
+  try {
+    var probe = document.createElement('canvas');
+    glOk = !!(probe.getContext('webgl2') || probe.getContext('webgl'));
+  } catch (e) { glOk = false; }
+  if (!glOk) {
+    showFatalError('This browser or device could not start WebGL, which the 3D map needs. Try another browser, turn on hardware acceleration, or update your graphics drivers.');
+    return;
+  }
   try {
     initApp();
   } catch (err) {
@@ -2339,12 +2628,14 @@ function startApp() {
   }
 }
 
+var MAPLIBRE_SRI = 'sha384-VAUQoNQSIRJQgxN5+SFjefCzUAXrKVRJuBtHVvssDjBVDW43OqELuDB2JZDNfx6Z';
 loadScript(
   'https://cdn.jsdelivr.net/npm/maplibre-gl@4.5.0/dist/maplibre-gl.js',
   startApp,
   function () {
-    loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js', startApp, startApp);
-  }
+    loadScript('https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js', startApp, startApp, MAPLIBRE_SRI);
+  },
+  MAPLIBRE_SRI
 );
 </script>
 
