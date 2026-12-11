@@ -518,6 +518,7 @@
     <div class="row" style="margin-bottom:12px;align-items:center;">
       <label><input type="checkbox" id="northUpToggle"> Fixed north-up camera (no rotation)</label>
       <button type="button" id="pauseBtn" class="secondary" aria-pressed="false">⏸ Pause (P)</button>
+      <button type="button" id="testVoiceBtn" class="secondary">🔊 Test voice</button>
     </div>
 
     <p id="standaloneNotice">
@@ -1138,15 +1139,50 @@ function initApp() {
   var HIGHLIGHT_WINDOW_M = 600;
   var voiceMuted = false;
 
-  function speak(text) {
-    if (voiceMuted) return;
-    if (!('speechSynthesis' in window)) return;
+  var speechRef = null;   // keep a reference: Safari can drop an utterance that gets garbage-collected mid-speech
+  var speechWarned = false;
+  function pickVoice() {
+    var voices = [];
+    try { voices = window.speechSynthesis.getVoices() || []; } catch (e) { /* ignore */ }
+    var lang = (navigator.language || 'en-US').toLowerCase();
+    var best = null;
+    voices.forEach(function (v) {
+      if (!best && v.lang && v.lang.toLowerCase() === lang) best = v;
+    });
+    voices.forEach(function (v) {
+      if (!best && v.lang && v.lang.toLowerCase().slice(0, 2) === lang.slice(0, 2)) best = v;
+    });
+    return { voice: best, count: voices.length };
+  }
+  function speak(text, force) {
+    if (voiceMuted && !force) { diag('Voice is muted — not speaking.'); return; }
+    if (!('speechSynthesis' in window)) {
+      if (!speechWarned) { speechWarned = true; showError('This browser has no speech support, so spoken directions are unavailable.'); }
+      return;
+    }
     try {
-      window.speechSynthesis.cancel(); // don't let announcements pile up and queue awkwardly
+      var synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) synth.cancel(); // don't let announcements pile up
       var utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 1.0;
-      window.speechSynthesis.speak(utter);
-    } catch (err) { /* speech synthesis not available — silently skip */ }
+      var pv = pickVoice();
+      if (pv.voice) { utter.voice = pv.voice; utter.lang = pv.voice.lang; } else { utter.lang = navigator.language || 'en-US'; }
+      utter.rate = 1.0; utter.volume = 1;
+      utter.onstart = function () { diag('Speech started (' + pv.count + ' voices).'); };
+      utter.onerror = function (ev) {
+        diag('Speech error: ' + (ev && ev.error));
+        if (!speechWarned) {
+          speechWarned = true;
+          showError(ev && (ev.error === 'not-allowed' || ev.error === 'synthesis-failed')
+            ? 'The browser blocked speech. Tap "Test voice" once, and check the device is not silenced.'
+            : 'Speech failed (' + (ev && ev.error) + ').');
+        }
+      };
+      speechRef = utter;
+      // Safari (and sometimes Chrome) can leave the engine paused after a cancel
+      if (synth.paused) synth.resume();
+      synth.speak(utter);
+      diag('Speak requested: "' + text.slice(0, 60) + '"');
+    } catch (err) { diag('Speech exception: ' + err.message); }
   }
 
   function resetTurnByTurnProgress() {
@@ -2433,6 +2469,7 @@ function initApp() {
 
       renderDirectionsPanel();
       announceDrive('Route ready: ' + formatDistanceLong(activeRoute.totalDistanceRawM) + '.');
+      speak('Route ready. ' + formatDistanceLong(activeRoute.totalDistanceRawM) + '.');
     }).catch(function (err) {
       if (myRouteSeq !== routeSeq) return;
       routeSummary.textContent = '';
@@ -2460,6 +2497,13 @@ function initApp() {
     announceDrive(paused ? 'Paused.' : 'Resumed.');
   }
   pauseBtn.addEventListener('click', togglePause);
+  document.getElementById('testVoiceBtn').addEventListener('click', function () {
+    var pv = ('speechSynthesis' in window) ? pickVoice() : { count: 0 };
+    diag('Test voice: muted=' + voiceMuted + ', voices=' + pv.count);
+    if (voiceMuted) { voiceMuted = false; muteBtn.classList.remove('muted'); muteBtn.querySelector('.bigLetter').textContent = '🔊'; store.set('opt_muted', '0'); }
+    speak('Voice directions are on. In 300 metres, turn left.', true);
+    announceDrive(pv.count ? 'Testing voice…' : 'No speech voices were found on this device.');
+  });
 
   function announceStreet() {
     var has = streetLabelEl.style.display !== 'none' && streetLabelEl.textContent;
@@ -2490,7 +2534,10 @@ function initApp() {
   });
 
   if (store.get('opt_muted') === '1') muteBtn.click();
-  muteBtn.addEventListener('click', function () { store.set('opt_muted', voiceMuted ? '1' : '0'); });
+  muteBtn.addEventListener('click', function () {
+    store.set('opt_muted', voiceMuted ? '1' : '0');
+    if (!voiceMuted) speak('Voice on.'); // spoken inside the tap, which also unlocks speech in Safari
+  });
 
   var aerialMainBox = document.getElementById('aerialToggleMain');
   var aerialOpMainBox = document.getElementById('aerialOpacityMain');
@@ -2566,7 +2613,7 @@ function initApp() {
   if ('speechSynthesis' in window) {
     try { window.speechSynthesis.getVoices(); } catch (e) { /* ignore */ }
     var unlockSpeech = function () {
-      try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; window.speechSynthesis.speak(u); } catch (e) { /* ignore */ }
+      try { var u = new SpeechSynthesisUtterance('.'); u.volume = 0.01; window.speechSynthesis.speak(u); diag('Speech warm-up on first tap.'); } catch (e) { /* ignore */ }
       window.removeEventListener('pointerdown', unlockSpeech, true);
       window.removeEventListener('keydown', unlockSpeech, true);
     };
