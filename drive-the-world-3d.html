@@ -1699,6 +1699,7 @@ function initApp() {
 
     // Wander autodrive uses a different road/path list per mode — start fresh
     wanderWays = {};
+    wanderCenter = null;
     wanderState = null;
     wanderStarting = false;
     lastWanderFetchTime = 0;
@@ -1845,6 +1846,35 @@ function initApp() {
   }
 
   var wanderFailCount = 0;
+  var wanderCenter = null; // where the last successful road download was centred
+  var OVERPASS_SERVERS = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+  ];
+  var overpassPreferred = 0; // remember whichever server last worked
+  function queryOverpass(query, attempt) {
+    var idx = (overpassPreferred + attempt) % OVERPASS_SERVERS.length;
+    var url = OVERPASS_SERVERS[idx];
+    var host = url.split('/')[2];
+    return fetchT(url, { method: 'POST', body: 'data=' + encodeURIComponent(query) }, 12000)
+      .then(function (r) {
+        if (!r.ok) { var oe = new Error('Overpass request failed (' + r.status + ')'); oe.status = r.status; throw oe; }
+        return r.json();
+      })
+      .then(function (data) {
+        // A server-side timeout arrives as HTTP 200 with a "remark" and no roads
+        if (data.remark && !(data.elements || []).length) throw new Error('Overpass: ' + data.remark);
+        overpassPreferred = idx;
+        return data;
+      })
+      .catch(function (err) {
+        diag('Road server ' + host + ': ' + err.message);
+        if (attempt + 1 >= OVERPASS_SERVERS.length) throw err;
+        announceDrive('Road server is slow, trying a backup…');
+        return queryOverpass(query, attempt + 1);
+      });
+  }
   function fetchWanderRoadsNearby(callback) {
     var now = Date.now();
     if (wanderFetchInFlight) {
@@ -1856,17 +1886,18 @@ function initApp() {
     }
     if ((now - lastWanderFetchTime) < 8000) { if (callback) callback(); return; }
 
-    // Fixed-size box around the car (about 2 km each way) so a zoomed-out view can never ask Overpass for a huge area
-    var halfLat = 0.02;
+    // Small box around the car so the query stays quick even in dense cities (bigger only when moving very fast)
+    var halfLat = Math.abs(car.speed) > 40 ? 0.012 : 0.006; // about 1.3 km or 650 m each way
     var halfLng = halfLat / Math.max(0.2, Math.cos(car.lat * Math.PI / 180));
     var bbox = (car.lat - halfLat) + ',' + (car.lng - halfLng) + ',' + (car.lat + halfLat) + ',' + (car.lng + halfLng);
-    var query = '[out:json][timeout:20];way["highway"~"^(' + wanderHighwayTypes() + ')$"](' + bbox + ');out geom;';
+    var query = '[out:json][timeout:10];way["highway"~"^(' + wanderHighwayTypes() + ')$"](' + bbox + ');out geom;';
     wanderFetchInFlight = true;
     lastWanderFetchTime = now;
-    fetchT('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(query) }, 28000)
-      .then(function (r) { if (!r.ok) { var oe = new Error('Overpass request failed (' + r.status + ')'); oe.status = r.status; throw oe; } return r.json(); })
+    var center = { lat: car.lat, lng: car.lng };
+    queryOverpass(query, 0)
       .then(function (data) {
         wanderFailCount = 0;
+        wanderCenter = center;
         (data.elements || []).forEach(function (way) {
           if (!way.geometry || way.geometry.length < 2) return;
           wanderWays[way.id] = {
@@ -1880,7 +1911,7 @@ function initApp() {
         console.warn('Wander road fetch failed:', err.message);
         diag('Overpass: ' + err.message);
         wanderFailCount++;
-        if (err.status === 429 || err.status === 504) lastWanderFetchTime = Date.now() + 30000; // back off
+        lastWanderFetchTime = err.status === 429 ? Date.now() + 30000 : 0; // back off only when rate limited; otherwise allow an immediate retry
         if (wanderFailCount >= 3 && autodriveOn && autodriveMode === 'wander') {
           showError('Road data keeps failing to load (server busy or offline), so wander autodrive was turned off.');
           wanderFailCount = 0;
@@ -2019,8 +2050,8 @@ function initApp() {
     car.lng = pt.lng;
     car.heading = pt.bearing;
 
-    // Keep expanding the road cache as we explore new areas
-    if (Math.random() < 0.02) fetchWanderRoadsNearby();
+    // Download more roads only after moving a fair way from the last download (not at random)
+    if (!wanderCenter || distanceMeters(car.lat, car.lng, wanderCenter.lat, wanderCenter.lng) > (Math.abs(car.speed) > 40 ? 500 : 250)) fetchWanderRoadsNearby();
   }
 
   /* ---------------------------------------------------------
